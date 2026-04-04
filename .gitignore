@@ -1,0 +1,65 @@
+# OS-specific files
+.DS_Store
+Thumbs.db
+
+# Environment and secrets
+.env
+.env.local
+.env.*.local
+*env copy
+*.pem
+*.key
+privatrace_key.pem
+privatrace_sovereign.pem
+PrivaTraceSovereignKey-*.pem
+
+# Dependencies and virtual environments
+node_modules/
+frontend/node_modules/
+jspm_packages/
+.venv/
+env/
+venv/
+backend/venv/
+backend/env/
+
+# Build output and archives
+frontend/dist/
+frontend/build/
+dist/
+build/
+*.zip
+*.tar.gz
+*.tgz
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+backend/__pycache__/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Deployment tooling
+frontend/.vercel/
+
+# Project-specific generated files
+temp_vault/
+backend/temp_vault/
+backend/temp_uploads/
+scripts/test_results/
+temp_unzip*/
+PrivaTrace/
+lambda_function.zip
+privatrace-bundle.tar.gz
+privatrace_cloud.zip

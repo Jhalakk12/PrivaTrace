@@ -1,0 +1,18 @@
+:80 {
+    # THE PRIVATRACE SECURE ROUTE
+    # 1. Frontend Proxy (React)
+    reverse_proxy frontend:3000
+
+    # 2. Backend Proxy (FastAPI)
+    # Keeping the /api prefix for backend routing
+    handle /api/* {
+        reverse_proxy backend:8000
+    }
+
+    # 3. Security Enhancements
+    header {
+        Strict-Transport-Security "max-age=31536000;"
+        X-Frame-Options "DENY"
+        X-Content-Type-Options "nosniff"
+    }
+}

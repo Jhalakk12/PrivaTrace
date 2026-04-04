@@ -48,8 +48,7 @@ const SecureChat = () => {
     // Call the real backend Chat API
     try {
       const response = await axios.post(`${API_BASE_URL}/chat`, {
-        prompt: prompt,
-        model: "smollm2"
+        prompt: prompt
       });
       
       // Update the Trace view

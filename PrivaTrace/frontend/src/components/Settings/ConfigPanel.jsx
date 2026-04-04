@@ -74,6 +74,7 @@ const ConfigPanel = () => {
               <div className="form-group">
                 <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>Active Model</label>
                 <select style={{ width: '100%', background: 'var(--glass)', border: '1px solid var(--border)', padding: '0.8rem', borderRadius: '8px', color: 'white', appearance: 'none' }}>
+                  <option>qwen2.5:1.5b</option>
                   <option>smollm2</option>
                   <option>llama3</option>
                   <option>mistral</option>

@@ -4,6 +4,8 @@ FROM python:3.10-slim
 # Install system dependencies for Tesseract and MarkItDown
 RUN apt-get update && apt-get install -y \
     tesseract-ocr \
+    tesseract-ocr-eng \
+    tesseract-ocr-hin \
     libtesseract-dev \
     poppler-utils \
     gcc \

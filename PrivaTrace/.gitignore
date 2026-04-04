@@ -22,6 +22,8 @@ env/
 # Build and Production
 frontend/dist/
 frontend/build/
+frontend/playwright-report/
+frontend/test-results/
 *.zip
 *.tar.gz
 *.tgz

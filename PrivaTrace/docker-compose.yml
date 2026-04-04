@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   backend:
     build: 
@@ -13,6 +11,8 @@ services:
       - ./temp_vault:/app/temp_vault
     env_file:
       - .env
+    environment:
+      - OLLAMA_URL=http://ollama:11434
     depends_on:
       - redis
       - ollama
@@ -50,22 +50,5 @@ services:
       - ollama_data:/root/.ollama
     restart: always
 
-  caddy:
-    image: caddy:latest
-    container_name: privatrace-caddy
-    ports:
-      - "8080:80"
-      - "8443:443"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      - frontend
-      - backend
-    restart: always
-
 volumes:
-  caddy_data:
-  caddy_config:
   ollama_data:

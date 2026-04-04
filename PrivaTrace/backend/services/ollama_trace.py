@@ -6,9 +6,9 @@ from typing import Dict, List, Tuple
 from .redaction import RedactionService
 
 class OllamaTraceService:
-    def __init__(self, ollama_url: str = None, model: str = "smollm2"):
+    def __init__(self, ollama_url: str = None, model: str = None):
         self.ollama_url = ollama_url or os.getenv("OLLAMA_URL", "http://localhost:11434")
-        self.model = model
+        self.model = model or os.getenv("OLLAMA_MODEL", "qwen2.5:1.5b")
         # Connect to Redis
         redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
         self.redis = redis.from_url(redis_url, decode_responses=True)

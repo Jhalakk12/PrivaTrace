@@ -18,6 +18,7 @@ import requests
 import json
 
 app = FastAPI(title="PrivaTrace Core v4.19", version="4.19")
+DEFAULT_OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:1.5b")
 
 # CORS
 app.add_middleware(
@@ -66,7 +67,7 @@ class RedactRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     prompt: str
-    model: str = "smollm2"
+    model: str = DEFAULT_OLLAMA_MODEL
 
 class S3Webhook(BaseModel):
     bucket: str
@@ -201,7 +202,7 @@ async def secure_chat(req: ChatRequest):
         # Step 2: Forward ONLY the redacted prompt to Ollama
         ollama_url = os.getenv("OLLAMA_URL", "http://host.docker.internal:11434")
         response = requests.post(f"{ollama_url}/api/generate", json={
-            "model": req.model,
+            "model": req.model or DEFAULT_OLLAMA_MODEL,
             "prompt": f"Answer concisely: {redacted_prompt}",
             "stream": False
         }, timeout=45)

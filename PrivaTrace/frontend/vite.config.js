@@ -10,5 +10,7 @@ export default defineConfig({
     watch: {
        usePolling: true,
     },
+    // Serve index.html for all routes so react-router-dom handles them
+    historyApiFallback: true,
   },
 })

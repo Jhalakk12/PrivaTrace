@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import Sidebar from './components/Navigation/Sidebar';
 import Vault from './components/Vault/Dashboard';
 import Chat from './components/Chat/SecureChat';
 import Settings from './components/Settings/ConfigPanel';
+import LandingPage from './components/Landing/LandingPage';
 
-const App = () => {
+const MainApp = () => {
   const [activeTab, setActiveTab] = useState('vault');
 
   const renderContent = () => {
@@ -33,5 +35,13 @@ const App = () => {
     </div>
   );
 };
+
+const App = () => (
+  <Routes>
+    <Route path="/" element={<LandingPage />} />
+    <Route path="/app" element={<MainApp />} />
+    <Route path="*" element={<Navigate to="/" replace />} />
+  </Routes>
+);
 
 export default App;

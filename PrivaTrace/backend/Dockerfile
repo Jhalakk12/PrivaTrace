@@ -21,8 +21,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Pre-download spaCy models for English and Hindi
-# We use hi_core_news_sm as requested (lightweight)
-RUN python -m spacy download en_core_web_lg
+# en_core_web_sm is sufficient for Presidio NER and 50× smaller than lg
+RUN python -m spacy download en_core_web_sm
 
 # Copy the rest of the application
 COPY . .
@@ -31,4 +31,6 @@ COPY . .
 EXPOSE 8000
 
 # Start the application
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# --no-access-log suppresses uvicorn's own access lines; our HTTP middleware
+# in main.py emits structured JSON access logs instead.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

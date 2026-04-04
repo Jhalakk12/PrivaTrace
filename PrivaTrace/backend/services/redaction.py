@@ -1,7 +1,17 @@
 from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer, RecognizerResult
+from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_anonymizer import AnonymizerEngine
 from typing import List, Dict, Any, Optional
 import re
+from logger import get_logger
+
+log = get_logger(__name__)
+
+# Use en_core_web_sm explicitly — avoids Presidio auto-downloading en_core_web_lg at runtime
+_NLP_CONFIGURATION = {
+    "nlp_engine_name": "spacy",
+    "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
+}
 
 # RECOVERY INITIALIZER
 # This prevents the 'Exit Code 1' startup crash in environments without SpaCy models
@@ -13,10 +23,11 @@ def get_analyzer():
     global _analyzer
     if _analyzer is None:
         try:
-            # Attempt AI Load
-            _analyzer = AnalyzerEngine()
+            # Attempt AI Load with explicit sm model config
+            provider = NlpEngineProvider(nlp_configuration=_NLP_CONFIGURATION)
+            _analyzer = AnalyzerEngine(nlp_engine=provider.create_engine())
         except Exception as e:
-            print(f"AI Engine Load Failure: {e}. Switching to Resilient Regex-Mode.")
+            log.error("nlp_engine_load_failed", extra={"event_action": "nlp_engine_init", "event_outcome": "failure"}, exc_info=True)
             # Safety Fallback
             _analyzer = None 
     return _analyzer
@@ -182,29 +193,83 @@ class RedactionService:
         "UK_NHS": 10,
     }
 
+    # Devanagari Unicode block covers all Hindi / Marathi / Nepali script characters.
+    _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+    # Latin letters (English / romanised content)
+    _LATIN_RE = re.compile(r"[A-Za-z]")
+
     @staticmethod
-    def analyze_text(text: str, language: str = "en") -> List[Any]:
+    def detect_language(text: str) -> List[str]:
+        """
+        Detect which languages are present in `text`.
+        Returns a list — ['en'], ['hi'], or ['en', 'hi'] for mixed content.
+
+        Strategy:
+        1. Devanagari present → 'hi' is one of the languages (script-exclusive, ~100% reliable).
+        2. Latin characters present alongside Devanagari → add 'en' (mixed document).
+        3. No Devanagari → use langdetect; map any Indic code to 'hi', else 'en'.
+        """
+        has_devanagari = bool(RedactionService._DEVANAGARI_RE.search(text))
+        has_latin = bool(RedactionService._LATIN_RE.search(text))
+
+        if has_devanagari and has_latin:
+            return ["en", "hi"]
+        if has_devanagari:
+            return ["hi"]
+
+        try:
+            from langdetect import detect
+            detected = detect(text)
+            INDIC = {"hi", "mr", "ne", "pa", "gu", "bn", "kn", "te", "ta", "ml", "si", "ur"}
+            return ["hi"] if detected in INDIC else ["en"]
+        except Exception:
+            return ["en"]
+
+    @staticmethod
+    def analyze_text(text: str, language: str = "auto") -> List[Any]:
         """
         Run Resilient Analysis: AI + Enterprise Patterns.
+
+        Pass language="auto" (default) to auto-detect from the text content.
+        Mixed documents (Devanagari + Latin) are analysed with both 'en' and
+        'hi' models and the results are merged.
+        Pass language="en" or language="hi" to force a specific language.
         """
+        if language == "auto":
+            languages = RedactionService.detect_language(text)
+        else:
+            languages = [language]
+
         analyzer = get_analyzer()
         results = []
-        
-        # 1. AI Scan (If Online)
-        if analyzer:
-            try:
-                results = analyzer.analyze(text=text, language=language)
-            except:
-                pass
 
-        # 1b. Custom Presidio recognizers for structured financial and identity data.
-        for entity_type, recognizer_language, recognizer in get_custom_recognizers():
-            if recognizer_language != language:
-                continue
-            try:
-                results.extend(recognizer.analyze(text=text, entities=[entity_type], nlp_artifacts=None))
-            except Exception:
-                pass
+        for lang in languages:
+            # 1. AI Scan (If Online)
+            if analyzer:
+                try:
+                    results.extend(analyzer.analyze(text=text, language=lang))
+                except Exception:
+                    pass
+
+            # 1b. Custom Presidio recognizers for structured financial and identity data.
+            for entity_type, recognizer_language, recognizer in get_custom_recognizers():
+                if recognizer_language != lang:
+                    continue
+                try:
+                    results.extend(recognizer.analyze(text=text, entities=[entity_type], nlp_artifacts=None))
+                except Exception:
+                    pass
+
+        # Deduplicate: for overlapping spans keep the higher-scoring result.
+        results.sort(key=lambda r: (r.start, -r.score))
+        deduped: List[Any] = []
+        for r in results:
+            if deduped and r.start < deduped[-1].end:
+                if r.score > deduped[-1].score:
+                    deduped[-1] = r
+            else:
+                deduped.append(r)
+        results = deduped
         
         # 2. GUARANTEED ENTERPRISE PATTERNS (Always works even without AI)
         digit_class = f"0-9{RedactionService.DEVANAGARI_DIGITS}"
@@ -409,24 +474,40 @@ class RedactionService:
     @staticmethod
     def reidentify_text(redacted_text: str, pii_map: List[Any]) -> str:
         """
-        RE-IDENTIFICATION: Swaps tokens (e.g. {PERSON}) back to original text.
+        RE-IDENTIFICATION: Swaps tokens (e.g. {PERSON}, {PERSON_2}) back to
+        original text.  Rebuilds the exact same token → original mapping that
+        redact_text_with_tokens produced so every numbered token is restored to
+        its own distinct value instead of being collapsed into the first entity
+        of that type.
         """
-        final_text = redacted_text
-        for pii in pii_map:
-            p = pii.dict() if hasattr(pii, 'dict') else pii
-            orig_text = p['text']
-            entity = p['entity_type']
+        # Replicate the ordering and counting from redact_text_with_tokens so
+        # that {PERSON} → first person seen, {PERSON_2} → second, etc.
+        items = [pii.dict() if hasattr(pii, 'dict') else pii for pii in pii_map]
+        active_items = [p for p in items if p.get('active', True)]
+        sorted_items = sorted(active_items, key=lambda x: x.get('start', 0), reverse=True)
+
+        token_to_original: Dict[str, str] = {}
+        seen_keys: set = set()
+        entity_counts: Dict[str, int] = {}
+
+        for p in sorted_items:
+            orig_text = p.get('text', '')
+            entity = p.get('entity_type', '')
             alias = p.get('custom_alias')
-            
-            # Match the tokenization style from redact_text_with_tokens
-            token = f"[{alias}]" if alias else f"{{{entity}}}"
-            
-            # Simple word-boundary replacement for the AI response
-            final_text = final_text.replace(token, orig_text)
-            
-            # Handle numbered tokens if present (e.g. {PERSON_2})
-            # This is a bit naive but works for the current tokenization scheme
-            pattern = re.compile(rf"\{{{entity}_\d+\}}")
-            final_text = pattern.sub(orig_text, final_text)
+            key = (orig_text.lower(), entity)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                if alias:
+                    token = f"[{alias}]"
+                else:
+                    entity_counts[entity] = entity_counts.get(entity, 0) + 1
+                    token = f"{{{entity}}}" if entity_counts[entity] == 1 else f"{{{entity}_{entity_counts[entity]}}}"
+                token_to_original[token] = orig_text
+
+        # Replace longer tokens first so a shorter token like {PERSON} cannot
+        # accidentally be a prefix-match inside a longer one like {PERSON_2}.
+        final_text = redacted_text
+        for token in sorted(token_to_original, key=len, reverse=True):
+            final_text = final_text.replace(token, token_to_original[token])
 
         return final_text

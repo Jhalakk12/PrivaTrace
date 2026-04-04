@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import axios from 'axios';
 import { Upload, FileText, ShieldCheck, Database, Cloud, Download, Type, Scissors, X, Check, Copy, ClipboardCheck, User, Building, MapPin, Fingerprint, HelpCircle, Save, FileLock, RefreshCcw, CloudLightning } from 'lucide-react';
+import log from '../../logger';
 
 // SMART-ROUTING: Auto-detect if we are in local development or production cloud (Caddy)
 const API_BASE_URL = window.location.origin.includes('localhost:3000') ? "http://localhost:8001/api" : "/api";
@@ -23,6 +24,11 @@ const Dashboard = () => {
   const [copied, setCopied] = useState(false);
   const [pickerState, setPickerState] = useState(null); 
   const [cloudQueue, setCloudQueue] = useState([]);
+  const [queueDepth, setQueueDepth] = useState(0);
+  const [s3Key, setS3Key] = useState("");
+  const [uploadProgress, setUploadProgress] = useState(0); // 0-100, null when idle
+
+  const MAX_UPLOAD_MB = 50;
 
   // RESET SESSION
   const resetSession = (newMode) => {
@@ -41,6 +47,7 @@ const Dashboard = () => {
     setIsFinalizing(false);
     setPickerState(null);
     setCopied(false);
+    setS3Key("");
   };
 
   // S3 SENTINEL POLLER: Check for automatically analyzed cloud files
@@ -49,6 +56,10 @@ const Dashboard = () => {
     
     const pollSentinel = async () => {
       try {
+        // Always refresh queue depth so the user sees how many files are waiting
+        const qRes = await axios.get(`${API_BASE_URL}/s3/queue`);
+        setQueueDepth((qRes.data.queue || []).length);
+
         const response = await axios.get(`${API_BASE_URL}/s3/next`);
         if (response.data && response.data.id) {
           const item = response.data;
@@ -58,18 +69,43 @@ const Dashboard = () => {
           setCoords(item.coords || []);
           setPiiMap(item.pii_map || []);
           setIsDocResult(item.filename.toLowerCase().endsWith('.pdf'));
-          console.log("Cloud Forge: S3 Sentinel detected new analyzed document! ✨");
+          setS3Key(item.s3_key || "");
+          log.info('s3_document_ready', { 'file.name': item.filename, 'event.outcome': 'success' });
         }
-      } catch (err) { console.error("Sentinel Poller Offline", err); }
+      } catch (err) { log.error('sentinel_poll_failed', { 'event.outcome': 'failure' }, err); }
     };
 
     const interval = setInterval(pollSentinel, 5000);
     return () => clearInterval(interval);
   }, [activeMode, extractedText]);
 
+  // Dismiss the current file and let the poller load the next queued one.
+  // Does NOT reset the mode or clear the registry.
+  const advanceToNextFile = () => {
+    setExtractedText("");
+    setFileId(null);
+    setActiveFileName("");
+    setCoords([]);
+    setPiiMap([]);
+    setS3Key("");
+    setDownloadUrl(null);
+    setFinalRedactedText("");
+    setIsFinalizing(false);
+    setCopied(false);
+    setPickerState(null);
+    setIsDocResult(false);
+  };
+
   // ANALYZE (Manual)
   const performAnalysis = async (inputData, isText = false) => {
+    // Client-side file size guard (matches backend 50 MB cap)
+    if (!isText && inputData.size > MAX_UPLOAD_MB * 1024 * 1024) {
+      alert(`File is too large. Maximum allowed size is ${MAX_UPLOAD_MB} MB.`);
+      return;
+    }
+
     setIsAnalyzing(true);
+    setUploadProgress(0);
     setDownloadUrl(null);
     setFinalRedactedText("");
     setFileId(null);
@@ -87,13 +123,22 @@ const Dashboard = () => {
     }
 
     try {
-      const response = await axios.post(`${API_BASE_URL}/analyze`, formData);
+      const response = await axios.post(`${API_BASE_URL}/analyze`, formData, {
+        onUploadProgress: (evt) => {
+          if (evt.total) setUploadProgress(Math.round((evt.loaded * 100) / evt.total));
+        },
+      });
+      setUploadProgress(100);
       if (!isText) setExtractedText(response.data.text);
       setFileId(response.data.file_id);
       setCoords(response.data.coords || []);
       setPiiMap(response.data.pii_map || []);
-    } catch (error) { console.error("Analysis Failed", error); }
-    finally { setIsAnalyzing(false); }
+    } catch (error) {
+      const msg = error.response?.data?.detail || "Analysis failed.";
+      log.error('analysis_failed', { 'file.name': isText ? 'direct_input.txt' : inputData?.name, 'event.outcome': 'failure' }, error);
+      alert(msg);
+    }
+    finally { setIsAnalyzing(false); setUploadProgress(null); }
   };
 
   const handleManualRedact = (word, entityType, customAliasInput = null, start = null, end = null) => {
@@ -132,7 +177,8 @@ const Dashboard = () => {
         text: extractedText,
         pii_map: piiMap,
         coords: coords,
-        save_to_s3: activeMode === 'cloud' || useS3
+        save_to_s3: activeMode === 'cloud' || useS3,
+        s3_key: s3Key || undefined,  // pass the original S3 key so backend can stamp redacted-key metadata
       });
       // Handle potential backend direct download prefix
       const url = response.data.download_url.startsWith('/') ? response.data.download_url : `/${response.data.download_url}`;
@@ -140,9 +186,9 @@ const Dashboard = () => {
       setIsDocResult(response.data.is_document);
       setFinalRedactedText(response.data.redacted_text);
       if (response.data.cloud_synced) {
-         console.log("Sovereign Sync: File secured in S3 vault. 🎇🛡️⚓");
+        log.info('s3_sync_success', { 'file.name': activeFileName, 'event.outcome': 'success' });
       }
-    } catch (error) { console.error("Finalization Failed", error); }
+    } catch (error) { log.error('finalization_failed', { 'file.name': activeFileName, 'event.outcome': 'failure' }, error); }
     finally { setIsFinalizing(false); }
   };
 
@@ -154,7 +200,7 @@ const Dashboard = () => {
     try {
         await axios.post(`${API_BASE_URL}/s3/reset`);
         resetSession('cloud');
-    } catch (err) { console.error("Forge Reset Failed", err); }
+    } catch (err) { log.error('forge_reset_failed', { 'event.outcome': 'failure' }, err); }
   };
 
   const renderInteractivePane = () => {
@@ -295,6 +341,11 @@ const Dashboard = () => {
                          <CloudLightning size={64} color="var(--primary)" style={{ marginBottom: '1.5rem' }} className="spinning-loader"/>
                          <h3>S3 Sentinel: Secured</h3>
                          <p style={{ color: 'var(--text-muted)' }}>Upload to S3 <b>uploads/</b>.<br/>Traffic is secured via local sovereign bridge.</p>
+                         {queueDepth > 0 && (
+                           <div style={{ margin: '1rem auto 0', display: 'inline-flex', alignItems: 'center', gap: '0.5rem', padding: '0.4rem 1rem', background: 'rgba(124,58,237,0.18)', border: '1px solid var(--primary)', borderRadius: '20px', fontSize: '0.8rem', color: 'var(--primary)', fontWeight: 600 }}>
+                             <Database size={13} /> {queueDepth} file{queueDepth !== 1 ? 's' : ''} in queue — loading next...
+                           </div>
+                         )}
                          <button className="btn-secondary" style={{ marginTop: '1rem', border: '1px solid var(--primary)', color: 'var(--primary)' }} onClick={resetForge}><RefreshCcw size={16} style={{marginRight: '8px'}}/> Reset Forge Registry</button>
                     </div>
                 ) : activeMode === 'file' ? (
@@ -311,13 +362,31 @@ const Dashboard = () => {
                 )}
             </div>
           ) : isAnalyzing ? (
-            <div className="glass-card" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <RefreshCcw size={44} className="spinning-loader" style={{ color: 'var(--primary)' }}/>
-                <span style={{ marginLeft: '1rem', fontSize: '1.2rem', fontWeight: 'bold' }}>Proxying Request...</span>
+            <div className="glass-card" style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '1.2rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center' }}>
+                    <RefreshCcw size={44} className="spinning-loader" style={{ color: 'var(--primary)' }}/>
+                    <span style={{ marginLeft: '1rem', fontSize: '1.2rem', fontWeight: 'bold' }}>
+                        {uploadProgress !== null && uploadProgress < 100 ? `Uploading… ${uploadProgress}%` : 'Analyzing…'}
+                    </span>
+                </div>
+                {uploadProgress !== null && uploadProgress < 100 && (
+                    <div style={{ width: '60%', height: '6px', borderRadius: '3px', background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
+                        <div style={{ height: '100%', borderRadius: '3px', background: 'var(--primary)', width: `${uploadProgress}%`, transition: 'width 0.2s ease' }} />
+                    </div>
+                )}
             </div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.2rem', flex: 1, overflow: 'hidden' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}><label style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.6rem' }}>Interactive Workspace</label>{renderInteractivePane()}</div>
+                <div style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                  <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.6rem' }}>Interactive Workspace</label>
+                  {activeMode === 'cloud' && s3Key && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.6rem', padding: '0.4rem 0.75rem', background: 'rgba(124,58,237,0.12)', border: '1px solid rgba(124,58,237,0.35)', borderRadius: '6px', fontSize: '0.72rem', fontFamily: 'monospace', color: 'var(--primary)', overflow: 'hidden' }}>
+                      <Cloud size={12} style={{ flexShrink: 0 }} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={s3Key}>{s3Key}</span>
+                    </div>
+                  )}
+                  {renderInteractivePane()}
+                </div>
                 <div style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}><label style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.6rem' }}>Encrypted Preview</label>{renderPreviewPane()}</div>
             </div>
           )}
@@ -339,6 +408,16 @@ const Dashboard = () => {
                                 <a href={downloadUrl} download className="btn-secondary" style={{ width: '100%', background: '#10b981', color: 'black', textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', fontWeight: 'bold' }}>
                                     <Download size={18} /> DOWNLOAD RESULT
                                 </a>
+                            )}
+                            {activeMode === 'cloud' && (
+                              <button
+                                className="btn-secondary"
+                                style={{ width: '100%', border: '1px solid var(--primary)', color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}
+                                onClick={advanceToNextFile}
+                              >
+                                <CloudLightning size={15} />
+                                {queueDepth > 0 ? `Next File (${queueDepth} waiting)` : 'Next File'}
+                              </button>
                             )}
                         </>
                     )}

@@ -52,3 +52,4 @@ backend/temp_vault/
 backend/temp_uploads/
 scripts/test_results/
 temp_unzip*/
+tests/testfiles/

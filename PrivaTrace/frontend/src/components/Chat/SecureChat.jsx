@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import axios from 'axios';
 import { Send, Eye, EyeOff, Activity, Info, Bot, User, Loader2 } from 'lucide-react';
+import log from '../../logger';
 
 // SMART-ROUTING: Auto-detect if we are in local development or production cloud (Caddy)
 const API_BASE_URL = window.location.origin.includes('localhost:3000') ? "http://localhost:8001/api" : "/api";
@@ -66,7 +67,7 @@ const SecureChat = () => {
         sender: 'ai' 
       }]);
     } catch (error) {
-      console.error("Chat Failed", error);
+      log.error('chat_failed', { 'event.outcome': 'failure' }, error);
     } finally {
       setIsLoading(false);
     }
@@ -106,7 +107,7 @@ const SecureChat = () => {
             onKeyDown={(e) => e.key === 'Enter' && handleSend()}
             style={{ flex: 1, background: 'var(--glass)', border: '1px solid var(--border)', borderRadius: '12px', padding: '1rem', color: 'white', outline: 'none' }}
           />
-          <button className="btn-primary" style={{ padding: '1rem' }} onClick={handleSend}>
+          <button className="btn-primary" aria-label="Send" style={{ padding: '1rem' }} onClick={handleSend}>
             <Send size={20} />
           </button>
         </div>

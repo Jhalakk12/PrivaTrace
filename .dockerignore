@@ -26,6 +26,7 @@ backend/__pycache__/
 temp_vault/
 backend/temp_vault/
 backend/temp_uploads/
+tests/testfiles/
 
 *.log
 *.zip

@@ -10,6 +10,8 @@ import pytesseract
 class ExtractionService:
     OCR_LANGUAGES = os.getenv("TESSERACT_LANGUAGES", "eng+hin")
     TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".html", ".htm", ".xml"}
+    # Handled natively to avoid MarkItDown markdown noise that breaks NER
+    NATIVE_EXTENSIONS = {".pptx", ".docx", ".xlsx"}
 
     @staticmethod
     def extract_text_from_file(file_path: str) -> str:
@@ -20,6 +22,15 @@ class ExtractionService:
 
         if ext in ExtractionService.TEXT_EXTENSIONS:
             return ExtractionService.extract_text_file(file_path, ext)
+
+        # Use native libraries for Office formats — MarkItDown wraps these in markdown
+        # formatting (**, ##, | tables |) which corrupts NER and regex PII patterns.
+        if ext == ".pptx":
+            return ExtractionService.extract_pptx(file_path)
+        if ext == ".docx":
+            return ExtractionService.extract_docx(file_path)
+        if ext == ".xlsx":
+            return ExtractionService.extract_xlsx(file_path)
 
         md = MarkItDown()
         
@@ -76,6 +87,78 @@ class ExtractionService:
         text_only = re.sub(r"[^\S\r\n]+", " ", text_only)
         text_only = re.sub(r"\n+", "\n", text_only)
         return text_only.strip()
+
+    @staticmethod
+    def extract_pptx(file_path: str) -> str:
+        """
+        Extract plain text from PPTX using python-pptx directly.
+        Yields clean Label: Value lines that match PII regex patterns,
+        unlike MarkItDown which wraps content in **bold** / ## headers.
+        """
+        try:
+            from pptx import Presentation
+            prs = Presentation(file_path)
+            lines = []
+            for slide_num, slide in enumerate(prs.slides, 1):
+                lines.append(f"--- Slide {slide_num} ---")
+                for shape in slide.shapes:
+                    if shape.has_text_frame:
+                        for para in shape.text_frame.paragraphs:
+                            text = para.text.strip()
+                            if text:
+                                lines.append(text)
+                    if shape.has_table:
+                        for row in shape.table.rows:
+                            cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                            if cells:
+                                lines.append("\t".join(cells))
+            return "\n".join(lines)
+        except Exception as e:
+            return f"Error extracting PPTX: {str(e)}"
+
+    @staticmethod
+    def extract_docx(file_path: str) -> str:
+        """
+        Extract plain text from DOCX using python-docx directly.
+        Preserves paragraph structure and table cell content as plain lines.
+        """
+        try:
+            from docx import Document
+            doc = Document(file_path)
+            lines = []
+            for para in doc.paragraphs:
+                text = para.text.strip()
+                if text:
+                    lines.append(text)
+            for table in doc.tables:
+                for row in table.rows:
+                    cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                    if cells:
+                        lines.append("\t".join(cells))
+            return "\n".join(lines)
+        except Exception as e:
+            return f"Error extracting DOCX: {str(e)}"
+
+    @staticmethod
+    def extract_xlsx(file_path: str) -> str:
+        """
+        Extract plain text from XLSX using openpyxl directly.
+        Each sheet is a section; rows are tab-separated lines.
+        """
+        try:
+            import openpyxl
+            wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+            lines = []
+            for sheet_name in wb.sheetnames:
+                ws = wb[sheet_name]
+                lines.append(f"--- Sheet: {sheet_name} ---")
+                for row in ws.iter_rows(values_only=True):
+                    cells = [str(c).strip() for c in row if c is not None and str(c).strip()]
+                    if cells:
+                        lines.append("\t".join(cells))
+            return "\n".join(lines)
+        except Exception as e:
+            return f"Error extracting XLSX: {str(e)}"
 
     @staticmethod
     def ocr_pdf(file_path: str) -> dict:

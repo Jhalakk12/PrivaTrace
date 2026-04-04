@@ -1,13 +1,21 @@
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, BackgroundTasks
+from fastapi import FastAPI, Request, UploadFile, File, Form, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 import os
 import shutil
+import time as _time
 import uuid
 import re
 import threading
+import aiofiles
+from logger import get_logger
+
+log = get_logger(__name__)
+
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024   # 50 MB hard cap
+CHUNK_SIZE       = 1 * 1024 * 1024    # stream in 1 MB chunks
 from PIL import Image, ImageDraw
 from pdf2image import convert_from_path
 from services.redaction import RedactionService
@@ -19,6 +27,26 @@ import json
 
 app = FastAPI(title="PrivaTrace Core v4.19", version="4.19")
 DEFAULT_OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:1.5b")
+
+# HTTP access log — one JSON line per request
+@app.middleware("http")
+async def _access_log(request: Request, call_next):
+    t0 = _time.monotonic()
+    response = await call_next(request)
+    duration_ms = round((_time.monotonic() - t0) * 1000, 1)
+    outcome = "success" if response.status_code < 400 else "failure"
+    log.info(
+        "http_request",
+        extra={
+            "event_action": "http_request",
+            "event_outcome": outcome,
+            "http_method": request.method,
+            "http_path": request.url.path,
+            "http_status": response.status_code,
+            "duration_ms": duration_ms,
+        },
+    )
+    return response
 
 # CORS
 app.add_middleware(
@@ -64,6 +92,7 @@ class RedactRequest(BaseModel):
     language: str = "en"
     save_to_s3: bool = False
     coords: Optional[List[Dict[str, Any]]] = None
+    s3_key: Optional[str] = None  # original S3 key; provided by frontend for cloud-mode files
 
 class ChatRequest(BaseModel):
     prompt: str
@@ -74,6 +103,13 @@ class S3Webhook(BaseModel):
     key: str
     source: str
     event_time: str
+
+class FrontendLogEntry(BaseModel):
+    """Payload sent by the browser logger for ERROR/WARN events."""
+    timestamp: Optional[str] = None
+    level: Optional[str] = None
+    action: Optional[str] = None
+    extra: Optional[Dict[str, Any]] = None
 
 @app.get("/api/s3/queue")
 async def get_s3_queue():
@@ -98,7 +134,7 @@ async def s3_webhook(webhook: S3Webhook):
     filename = os.path.basename(webhook.key)
     local_path = os.path.join(TEMP_DIR, f"{file_id}_{filename}")
     
-    print(f"Webhook: Real-time Cloud Trigger Received -> {webhook.key} 🏢🧨")
+    log.info("s3_webhook_received", extra={"event_action": "s3_webhook_received", "event_outcome": "unknown", "s3_key": webhook.key, "source": webhook.source})
     
     if storage.download_from_s3(webhook.key, local_path):
         extraction = ExtractionService.extract_text_from_file(local_path)
@@ -107,6 +143,7 @@ async def s3_webhook(webhook: S3Webhook):
         analysis_results = RedactionService.analyze_text(text)
         pii_map = RedactionService.get_pii_map(text, analysis_results)
         
+        registry.s3_key_map[file_id] = webhook.key  # durable lookup for redact endpoint
         registry.queue.append({
             "id": file_id,
             "filename": filename,
@@ -116,15 +153,32 @@ async def s3_webhook(webhook: S3Webhook):
             "coords": coords,
             "status": "LIVE FROM CLOUD"
         })
-        print(f"Webhook: {filename} processed and injected into Cloud Forge dashboard. ✨")
+        log.info("webhook_processing_complete", extra={"event_action": "webhook_processing_complete", "event_outcome": "success", "file_name": filename, "s3_key": webhook.key})
     return {"status": "Success"}
 
 @app.post("/api/analyze")
-async def analyze_file(file: UploadFile = File(...), language: str = Form("en")):
+async def analyze_file(file: UploadFile = File(...), language: str = Form("auto")):
     file_id = str(uuid.uuid4())
     temp_path = os.path.join(TEMP_DIR, f"{file_id}_{file.filename}")
-    with open(temp_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+
+    # Stream upload to disk in 1 MB chunks — never loads entire file into memory
+    # and does not block the event loop.
+    received = 0
+    async with aiofiles.open(temp_path, "wb") as buffer:
+        while True:
+            chunk = await file.read(CHUNK_SIZE)
+            if not chunk:
+                break
+            received += len(chunk)
+            if received > MAX_UPLOAD_BYTES:
+                await buffer.close()
+                os.unlink(temp_path)
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File too large. Maximum allowed size is {MAX_UPLOAD_BYTES // (1024*1024)} MB."
+                )
+            await buffer.write(chunk)
+
     try:
         extraction = ExtractionService.extract_text_from_file(temp_path)
         text = extraction["text"] if isinstance(extraction, dict) else str(extraction)
@@ -145,34 +199,91 @@ async def redact_file(req: RedactRequest):
     original_path = os.path.join(TEMP_DIR, original_target)
 
     # 1. VISUAL BURN
-    if is_doc and os.path.exists(original_path) and req.coords:
+    ext = os.path.splitext(req.filename)[1].lower()
+    active_texts = [p.text.lower() for p in req.pii_map if p.active]
+    redacted_text, _ = RedactionService.redact_text_with_tokens(req.text, req.pii_map)
+
+    if ext in ('.png', '.jpg', '.jpeg') and os.path.exists(original_path) and req.coords:
+        try:
+            image = Image.open(original_path).convert("RGB")
+            draw = ImageDraw.Draw(image)
+            for cord in req.coords:
+                if cord.get('page', 0) == 0 and any(cord['text'].lower() in at for at in active_texts):
+                    draw.rectangle(
+                        [cord['left'], cord['top'], cord['left'] + cord['width'], cord['top'] + cord['height']],
+                        fill="black", outline="black"
+                    )
+            image.save(redacted_path)
+        except Exception:
+            with open(redacted_path, "w", encoding="utf-8") as f: f.write(redacted_text)
+
+    elif ext == '.pdf' and os.path.exists(original_path) and req.coords:
         try:
             pages = convert_from_path(original_path)
-            active_texts = [p.text.lower() for p in req.pii_map if p.active]
             redacted_pages = []
             for i, page in enumerate(pages):
                 draw = ImageDraw.Draw(page)
                 for cord in req.coords:
-                    if cord['page'] == i and any(cord['text'].lower() in at for at in active_texts):
-                        draw.rectangle([cord['left'], cord['top'], cord['left']+cord['width'], cord['top']+cord['height']], fill="black", outline="black")
+                    if cord.get('page', 0) == i and any(cord['text'].lower() in at for at in active_texts):
+                        draw.rectangle(
+                            [cord['left'], cord['top'], cord['left'] + cord['width'], cord['top'] + cord['height']],
+                            fill="black", outline="black"
+                        )
                 redacted_pages.append(page)
-            if redacted_pages: redacted_pages[0].save(redacted_path, save_all=True, append_images=redacted_pages[1:])
-            redacted_text, _ = RedactionService.redact_text_with_tokens(req.text, req.pii_map)
-        except:
-            redacted_text, _ = RedactionService.redact_text_with_tokens(req.text, req.pii_map)
+            if redacted_pages:
+                redacted_pages[0].save(redacted_path, "PDF", save_all=True, append_images=redacted_pages[1:])
+            else:
+                with open(redacted_path, "w", encoding="utf-8") as f: f.write(redacted_text)
+        except Exception:
             with open(redacted_path, "w", encoding="utf-8") as f: f.write(redacted_text)
+
     else:
-        redacted_text, _ = RedactionService.redact_text_with_tokens(req.text, req.pii_map)
         with open(redacted_path, "w", encoding="utf-8") as f: f.write(redacted_text)
 
     # CLOUD AUTO-SYNC: The "Sovereign Hand-off"
-    # If the file originated from S3 or the user explicitly requested S3 backup
-    is_cloud_file = any(item['id'] == req.file_id for item in registry.queue)
-    if req.save_to_s3 or "uploads/" in str(req.file_id) or is_cloud_file: 
+    # Resolve the original S3 key:
+    #   1. Frontend passes it explicitly in req.s3_key (most reliable — survives queue.pop)
+    #   2. Fall back to s3_key_map which is never popped
+    #   3. Last resort: scan the (possibly already popped) queue
+    original_s3_key = (
+        req.s3_key
+        or registry.s3_key_map.get(str(req.file_id))
+        or next((item['s3_key'] for item in registry.queue if item['id'] == req.file_id), None)
+    )
+    is_cloud_file = original_s3_key is not None
+    if req.save_to_s3 or is_cloud_file:
         storage = StorageService()
         key_name = f"redacted/redacted_{req.filename}"
-        storage.upload_to_s3(redacted_path, key_name)
-        print(f"Cloud Hand-off: {req.filename} secured in S3 at {key_name} 🎇🛡️⚓")
+        detected_langs = RedactionService.detect_language(req.text)
+
+        s3_metadata = {
+            "detected-language": ",".join(detected_langs),
+            "pii-entity-count": str(len(req.pii_map)),
+            "source-filename": req.filename,
+            "source-key": original_s3_key or "",
+        }
+        storage.upload_to_s3(redacted_path, key_name, metadata=s3_metadata)
+
+        # Back-reference: stamp the original S3 object with the redacted file's key
+        if original_s3_key:
+            try:
+                head = storage.s3.head_object(Bucket=storage.bucket_name, Key=original_s3_key)
+                merged_meta = {**head.get("Metadata", {}), "redacted-key": key_name}
+                storage.s3.copy_object(
+                    Bucket=storage.bucket_name,
+                    CopySource={"Bucket": storage.bucket_name, "Key": original_s3_key},
+                    Key=original_s3_key,
+                    Metadata=merged_meta,
+                    MetadataDirective="REPLACE",
+                )
+            except Exception as meta_err:
+                log.warning("s3_metadata_update_failed", extra={"event_action": "s3_metadata_update", "event_outcome": "failure", "file_name": req.filename, "error_message": str(meta_err)})
+
+        log.info("s3_upload_success", extra={"event_action": "s3_upload", "event_outcome": "success", "file_name": req.filename, "s3_key": key_name})
+
+        presigned = storage.generate_presigned_url(key_name)
+        download_url = presigned if presigned else f"/api/download/{redacted_filename}"
+        return {"status": "Success", "download_url": download_url, "redacted_text": redacted_text, "is_document": is_doc, "cloud_synced": True}
 
     return {"status": "Success", "download_url": f"/api/download/{redacted_filename}", "redacted_text": redacted_text, "is_document": is_doc, "cloud_synced": True}
 
@@ -187,6 +298,19 @@ async def download_file(filename: str):
     file_path = os.path.join(TEMP_DIR, filename)
     if not os.path.exists(file_path): raise HTTPException(status_code=404)
     return FileResponse(file_path, filename=filename, media_type="application/octet-stream")
+
+@app.post("/api/log")
+async def frontend_log(entry: FrontendLogEntry):
+    """Receive structured log events from the browser and emit them into the SIEM stream."""
+    level = (entry.level or "ERROR").upper()
+    action = entry.action or "frontend_event"
+    extra = {
+        "event_action": action,
+        "event_outcome": "failure" if level in ("ERROR", "WARN") else "success",
+        **(entry.extra or {}),
+    }
+    getattr(log, level.lower(), log.error)(f"[ui] {action}", extra=extra)
+    return {"status": "ok"}
 
 @app.post("/api/chat")
 async def secure_chat(req: ChatRequest):
@@ -222,7 +346,7 @@ async def secure_chat(req: ChatRequest):
             "final_response": final_response
         }
     except Exception as e:
-        print(f"Secure Chat Error: {e}")
+        log.error("chat_pipeline_error", extra={"event_action": "secure_chat", "event_outcome": "failure"}, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":

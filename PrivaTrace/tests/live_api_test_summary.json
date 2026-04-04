@@ -1,0 +1,67 @@
+{
+  "api_base": "http://localhost:8001/api",
+  "language": "en",
+  "content_type": "image",
+  "total": 2,
+  "passed": 2,
+  "failed": 0,
+  "results": [
+    {
+      "id": "en-image-profile",
+      "language": "en",
+      "content_type": "image",
+      "filename": "profile_en.png",
+      "pii_count": 3,
+      "detected_entities": [
+        "EMAIL",
+        "PERSON",
+        "PHONE"
+      ],
+      "required_entities": [
+        "EMAIL",
+        "PERSON",
+        "PHONE"
+      ],
+      "redact_status": "Success",
+      "has_coords": true,
+      "passed": true,
+      "analyze_preview": "Name: John Carter\nEmail: john.carter@example.com\nPhone: 4155550199",
+      "redacted_preview": "Name: {PERSON}\nEmail: {EMAIL_ADDRESS}\nPhone: {PHONE}"
+    },
+    {
+      "id": "en-image-finance-identity",
+      "language": "en",
+      "content_type": "image",
+      "filename": "finance_ocr_en.png",
+      "pii_count": 10,
+      "detected_entities": [
+        "BANK_ACCOUNT",
+        "CREDIT_CARD",
+        "DEBIT_CARD",
+        "GSTIN",
+        "IFSC_CODE",
+        "PASSPORT_NUMBER",
+        "PHONE",
+        "PIN_CODE",
+        "UPI_ID",
+        "VOTER_ID"
+      ],
+      "required_entities": [
+        "BANK_ACCOUNT",
+        "CREDIT_CARD",
+        "DEBIT_CARD",
+        "GSTIN",
+        "IFSC_CODE",
+        "PASSPORT_NUMBER",
+        "PIN_CODE",
+        "UPI_ID",
+        "VOTER_ID"
+      ],
+      "redact_status": "Success",
+      "has_coords": true,
+      "passed": true,
+      "analyze_preview": "UPI ID: johnpay@okicici\n\nIFSC Code: HDFC0001234\nAccount Number: 123456789012\nPIN Code: 226010\n\nVoter ID: ABC1234567\n\nCre",
+      "redacted_preview": "UPI ID: {UPI_ID}\n\nIFSC Code: {IFSC_CODE}\nAccount Number: {BANK_ACCOUNT}\nPIN Code: {PIN_CODE}\n\nVoter ID: {VOTER_ID}\n\nCred"
+    }
+  ]
+}

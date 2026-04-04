@@ -1,0 +1,107 @@
+{
+  "total": 10,
+  "passed": 8,
+  "failed": 2,
+  "results": [
+    {
+      "language": "en",
+      "file": "profile.txt",
+      "expected_min_pii": 5,
+      "pii_count": 5,
+      "redact_status": "Success",
+      "passed": true,
+      "extracted_preview": "Name: John Carter\nEmail: john.carter@example.com\nPhone: +1 415 555 0199\nAddress: 221B Baker Street, ",
+      "redacted_preview": "Name: {PERSON}\nEmail: {EMAIL_ADDRESS}\nPhone: {PHONE}\nAddress: {ADDRESS}\nEmployee ID: {EMPLOYEE_ID}"
+    },
+    {
+      "language": "en",
+      "file": "summary.md",
+      "expected_min_pii": 4,
+      "pii_count": 5,
+      "redact_status": "Success",
+      "passed": true,
+      "extracted_preview": "# Patient Summary\nPatient: Sarah Mitchell\nDOB: 1993-04-12\nContact: sarah.mitchell@demohealth.org\nMob",
+      "redacted_preview": "# Patient Summary\nPatient: {PERSON}\nDOB: {DATE_TIME}\nContact: {EMAIL_ADDRESS}\nMobile: {PHONE}\nPolicy"
+    },
+    {
+      "language": "en",
+      "file": "contacts.csv",
+      "expected_min_pii": 8,
+      "pii_count": 8,
+      "redact_status": "Success",
+      "passed": true,
+      "extracted_preview": "name,email,phone,account\nMichael Reed,michael.reed@bankmail.com,646-555-0132,AC-778899\nAva Lewis,ava",
+      "redacted_preview": "name,email,phone,account\n{PERSON_2},{EMAIL_ADDRESS_2},{PHONE_NUMBER_2},AC-{US_DRIVER_LICENSE_2}\n{PER"
+    },
+    {
+      "language": "en",
+      "file": "vendor.html",
+      "expected_min_pii": 3,
+      "pii_count": 3,
+      "redact_status": "Success",
+      "passed": true,
+      "extracted_preview": "Vendor Record\n Contact person: Emily Stone\n Email: emily.stone@supplyhub.io\n Office: 917-555-0166\n G",
+      "redacted_preview": "Vendor Record\n Contact person: {PERSON}: {EMAIL_ADDRESS}\n Office: {PHONE_NUMBER}\n GST Ref: GST-US-88"
+    },
+    {
+      "language": "en",
+      "file": "record.json",
+      "expected_min_pii": 4,
+      "pii_count": 4,
+      "redact_status": "Success",
+      "passed": true,
+      "extracted_preview": "{\n  \"customer\": \"Daniel Brooks\",\n  \"email\": \"daniel.brooks@northwind.test\",\n  \"phone\": \"303-555-0191",
+      "redacted_preview": "{\n  \"customer\": \"{PERSON}\",\n  \"email\": \"{EMAIL}\",\n  \"phone\": \"{PHONE_NUMBER}\",\n  \"passport\": \"{US_DR"
+    },
+    {
+      "language": "hi",
+      "file": "profile.txt",
+      "expected_min_pii": 4,
+      "pii_count": 5,
+      "redact_status": "Success",
+      "passed": true,
+      "extracted_preview": "नाम: अमित शर्मा\nईमेल: amit.sharma@example.in\nफोन: 9876543210\nपता: लखनऊ, उत्तर प्रदेश\nकर्मचारी आईडी: ",
+      "redacted_preview": "नाम: {PERSON}\nईमेल: {EMAIL}\nफोन: {PHONE}\nपता: {ADDRESS}\nकर्मचारी आईडी: {EMPLOYEE_ID}"
+    },
+    {
+      "language": "hi",
+      "file": "summary.md",
+      "expected_min_pii": 4,
+      "pii_count": 4,
+      "redact_status": "Success",
+      "passed": true,
+      "extracted_preview": "# रोगी सारांश\nरोगी: सीमा वर्मा\nजन्म तिथि: 12-04-1993\nईमेल: seema.verma@health.in\nमोबाइल: 9123456780\n",
+      "redacted_preview": "# रोगी सारांश\nरोगी: {PERSON}\nजन्म तिथि: 12-04-1993\nईमेल: {EMAIL}\nमोबाइल: {PHONE}\nपॉलिसी: {EMPLOYEE_I"
+    },
+    {
+      "language": "hi",
+      "file": "contacts.csv",
+      "expected_min_pii": 6,
+      "pii_count": 6,
+      "redact_status": "Success",
+      "passed": true,
+      "extracted_preview": "नाम,ईमेल,फोन,खाता\nराहुल मेहता,rahul.mehta@bank.in,9988776655,AC-HI-778899\nनेहा सिंह,neha.singh@bank.",
+      "redacted_preview": "नाम,ईमेल,फोन,खाता\n{PERSON_2},{EMAIL_2},{PHONE_2},AC-HI-778899\n{PERSON},{EMAIL},{PHONE},AC-HI-991144"
+    },
+    {
+      "language": "hi",
+      "file": "vendor.html",
+      "expected_min_pii": 4,
+      "pii_count": 2,
+      "redact_status": "Success",
+      "passed": false,
+      "extracted_preview": "विक्रेता रिकॉर्ड\n संपर्क व्यक्ति: पूजा गुप्ता\n ईमेल: pooja.gupta@supply.in\n ऑफिस: 9810012345\n जीएसटी",
+      "redacted_preview": "विक्रेता रिकॉर्ड\n संपर्क व्यक्ति: पूजा गुप्ता\n ईमेल: {EMAIL}\n ऑफिस: {PHONE}\n जीएसटी संदर्भ: GST-HI-8"
+    },
+    {
+      "language": "hi",
+      "file": "record.json",
+      "expected_min_pii": 4,
+      "pii_count": 3,
+      "redact_status": "Success",
+      "passed": false,
+      "extracted_preview": "{\n  \"ग्राहक\": \"विकास मिश्रा\",\n  \"ईमेल\": \"vikas.mishra@northwind.in\",\n  \"फोन\": \"9090909090\",\n  \"आधार\"",
+      "redacted_preview": "{\n  \"ग्राहक\": \"विकास मिश्रा\",\n  \"ईमेल\": \"{EMAIL}\",\n  \"फोन\": \"{PHONE}\",\n  \"आधार\": \"{AADHAR_NUMBER}\"\n}"
+    }
+  ]
+}

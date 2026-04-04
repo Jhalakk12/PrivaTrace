@@ -30,9 +30,13 @@ frontend/test-results/
 
 # Python
 __pycache__/
+**/__pycache__/
 *.py[cod]
 *$py.class
-backend/__pycache__/
+
+# Logs
+scripts/debug_outputs/
+scripts/test_results/
 
 # Logs
 *.log

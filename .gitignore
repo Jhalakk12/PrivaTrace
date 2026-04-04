@@ -44,6 +44,8 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+scripts/debug_outputs  
+
 # IDE and editor files
 .vscode/
 .idea/
@@ -55,11 +57,12 @@ frontend/.vercel/
 
 # Project-specific generated files
 temp_vault/
+temp*
 backend/temp_vault/
 backend/temp_uploads/
 scripts/test_results/
 temp_unzip*/
-PrivaTrace/
 lambda_function.zip
 privatrace-bundle.tar.gz
 privatrace_cloud.zip
+tests/testfiles/

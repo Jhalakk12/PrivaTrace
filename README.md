@@ -182,8 +182,12 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) for:
 
 `PERSON` · `EMAIL_ADDRESS` · `PHONE_NUMBER` · `AADHAR_NUMBER` · `PAN_NUMBER` · `UPI_ID` · `IFSC_CODE` · `BANK_ACCOUNT_NUMBER` · `GSTIN` · `PASSPORT_NUMBER` · `VOTER_ID` · `DRIVING_LICENSE` · `EMPLOYEE_ID` · `CREDIT_CARD` · `DEBIT_CARD` · `PIN_CODE` · `URL` · `IP_ADDRESS` · `DATE_TIME` · `LOCATION`
 
+---
 
-**Primary Developer (Led end-to-end development) – Jhalak Kapila**
+## Contributions
+
+### Primary Developer (Led end-to-end development)
+**Jhalak Kapila**
 
 ---
 

@@ -180,9 +180,13 @@ const Dashboard = () => {
         save_to_s3: activeMode === 'cloud' || useS3,
         s3_key: s3Key || undefined,  // pass the original S3 key so backend can stamp redacted-key metadata
       });
-      // Handle potential backend direct download prefix
-      const url = response.data.download_url.startsWith('/') ? response.data.download_url : `/${response.data.download_url}`;
-      setDownloadUrl(`${API_BASE_URL.replace('/api','')}${url}`);
+      // Handle potential backend direct download prefix vs absolute S3 URL
+      if (response.data.download_url.startsWith('http://') || response.data.download_url.startsWith('https://')) {
+        setDownloadUrl(response.data.download_url);
+      } else {
+        const url = response.data.download_url.startsWith('/') ? response.data.download_url : `/${response.data.download_url}`;
+        setDownloadUrl(`${API_BASE_URL.replace('/api','')}${url}`);
+      }
       setIsDocResult(response.data.is_document);
       setFinalRedactedText(response.data.redacted_text);
       if (response.data.cloud_synced) {

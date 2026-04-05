@@ -2,7 +2,7 @@
 FROM python:3.10-slim
 
 # Install system dependencies for Tesseract and MarkItDown
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y \
     tesseract-ocr \
     tesseract-ocr-eng \
     tesseract-ocr-hin \

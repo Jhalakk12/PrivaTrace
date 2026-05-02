@@ -10,6 +10,7 @@ Thumbs.db
 *.key
 privatrace_key.pem
 privatrace_sovereign.pem
+backend/firebase-service-account.json
 
 # Packages and Dependencies
 node_modules/
@@ -57,3 +58,7 @@ backend/temp_uploads/
 scripts/test_results/
 temp_unzip*/
 tests/testfiles/
+backend/audit.db
+backend/audit.db-journal
+backend/audit.db-wal
+backend/audit.db-shm

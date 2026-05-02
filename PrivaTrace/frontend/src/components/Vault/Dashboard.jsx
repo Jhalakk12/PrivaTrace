@@ -1,5 +1,6 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { useAuth } from '../../context/AuthContext';
 import { Upload, FileText, ShieldCheck, Database, Cloud, Download, Type, Scissors, X, Check, Copy, ClipboardCheck, User, Building, MapPin, Fingerprint, HelpCircle, Save, FileLock, RefreshCcw, CloudLightning } from 'lucide-react';
 import log from '../../logger';
 
@@ -26,7 +27,16 @@ const Dashboard = () => {
   const [cloudQueue, setCloudQueue] = useState([]);
   const [queueDepth, setQueueDepth] = useState(0);
   const [s3Key, setS3Key] = useState("");
+  const { user } = useAuth();
   const [uploadProgress, setUploadProgress] = useState(0); // 0-100, null when idle
+  const [auditLogs, setAuditLogs] = useState([]);
+
+  // Helper to get fresh token for every request
+  const getHeaders = async () => {
+    if (!user) return {};
+    const token = await user.getIdToken();
+    return { Authorization: `Bearer ${token}` };
+  };
 
   const MAX_UPLOAD_MB = 50;
 
@@ -56,11 +66,12 @@ const Dashboard = () => {
     
     const pollSentinel = async () => {
       try {
+        const headers = await getHeaders();
         // Always refresh queue depth so the user sees how many files are waiting
-        const qRes = await axios.get(`${API_BASE_URL}/s3/queue`);
+        const qRes = await axios.get(`${API_BASE_URL}/s3/queue`, { headers });
         setQueueDepth((qRes.data.queue || []).length);
 
-        const response = await axios.get(`${API_BASE_URL}/s3/next`);
+        const response = await axios.get(`${API_BASE_URL}/s3/next`, { headers });
         if (response.data && response.data.id) {
           const item = response.data;
           setExtractedText(item.text);
@@ -78,6 +89,32 @@ const Dashboard = () => {
     const interval = setInterval(pollSentinel, 5000);
     return () => clearInterval(interval);
   }, [activeMode, extractedText]);
+
+  // AUDIT POLL: Fetch logs whenever significant actions occur
+  useEffect(() => {
+    const fetchLogs = async () => {
+      try {
+        const headers = await getHeaders();
+        const res = await axios.get(`${API_BASE_URL}/audit`, { headers });
+        setAuditLogs(res.data.logs || []);
+      } catch (err) {
+        log.error('audit_fetch_failed', { 'event.outcome': 'failure' }, err);
+      }
+    };
+    fetchLogs();
+  }, [finalRedactedText, fileId, activeMode]);
+
+  const downloadAuditCSV = () => {
+    if (!auditLogs.length) return;
+    const header = "Timestamp,Action,Target Object,Outcome\n";
+    const csv = auditLogs.map(l => `${l.timestamp},"${l.action}","${l.target_object || ''}","${l.outcome}"`).join("\n");
+    const blob = new Blob([header + csv], { type: 'text/csv' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `privacy_audit_log_${new Date().toISOString().split('T')[0]}.csv`;
+    a.click();
+  };
 
   // Dismiss the current file and let the poller load the next queued one.
   // Does NOT reset the mode or clear the registry.
@@ -123,7 +160,9 @@ const Dashboard = () => {
     }
 
     try {
+      const headers = await getHeaders();
       const response = await axios.post(`${API_BASE_URL}/analyze`, formData, {
+        headers,
         onUploadProgress: (evt) => {
           if (evt.total) setUploadProgress(Math.round((evt.loaded * 100) / evt.total));
         },
@@ -171,6 +210,7 @@ const Dashboard = () => {
     if (!extractedText) return;
     setIsFinalizing(true);
     try {
+      const headers = await getHeaders();
       const response = await axios.post(`${API_BASE_URL}/redact`, {
         file_id: fileId,
         filename: activeFileName || "direct_redacted.txt",
@@ -179,7 +219,7 @@ const Dashboard = () => {
         coords: coords,
         save_to_s3: activeMode === 'cloud' || useS3,
         s3_key: s3Key || undefined,  // pass the original S3 key so backend can stamp redacted-key metadata
-      });
+      }, { headers });
       // Handle potential backend direct download prefix vs absolute S3 URL
       if (response.data.download_url.startsWith('http://') || response.data.download_url.startsWith('https://')) {
         setDownloadUrl(response.data.download_url);
@@ -202,7 +242,8 @@ const Dashboard = () => {
 
   const resetForge = async () => {
     try {
-        await axios.post(`${API_BASE_URL}/s3/reset`);
+        const headers = await getHeaders();
+        await axios.post(`${API_BASE_URL}/s3/reset`, {}, { headers });
         resetSession('cloud');
     } catch (err) { log.error('forge_reset_failed', { 'event.outcome': 'failure' }, err); }
   };
@@ -437,6 +478,40 @@ const Dashboard = () => {
             </div>
             {activeMode === 'cloud' && <p style={{ fontSize: '0.7rem', color: '#10b981', textAlign: 'center' }}>Local Engine Secured 🛡️</p>}
         </aside>
+      </div>
+
+      {/* Security Audit Trail */}
+      <div className="glass-card" style={{ marginTop: '1.5rem', padding: '1.5rem', flexShrink: 0, overflow: 'hidden' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+          <h4 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}><ShieldCheck size={18} color="var(--primary)" /> Privacy Audit Trail</h4>
+          <button className="btn-subtle" style={{ fontSize: '0.8rem', padding: '4px 10px' }} onClick={downloadAuditCSV}>Download CSV</button>
+        </div>
+        <div style={{ maxHeight: '150px', overflowY: 'auto', border: '1px solid var(--border)', borderRadius: '8px', background: 'rgba(0,0,0,0.2)' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+            <thead style={{ position: 'sticky', top: 0, background: '#0f172a' }}>
+              <tr>
+                <th style={{ textAlign: 'left', padding: '8px 12px', color: 'var(--text-muted)' }}>Timestamp</th>
+                <th style={{ textAlign: 'left', padding: '8px 12px', color: 'var(--text-muted)' }}>Action</th>
+                <th style={{ textAlign: 'left', padding: '8px 12px', color: 'var(--text-muted)' }}>Target Object</th>
+                <th style={{ textAlign: 'left', padding: '8px 12px', color: 'var(--text-muted)' }}>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {auditLogs.length === 0 ? (
+                <tr><td colSpan="4" style={{ padding: '12px', textAlign: 'center', color: 'var(--text-muted)' }}>No audit logs found.</td></tr>
+              ) : (
+                auditLogs.map((item, idx) => (
+                  <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                    <td style={{ padding: '8px 12px', color: 'var(--text-muted)', fontFamily: 'monospace' }}>{new Date(item.timestamp).toLocaleString()}</td>
+                    <td style={{ padding: '8px 12px', fontWeight: 500 }}>{item.action}</td>
+                    <td style={{ padding: '8px 12px' }}>{item.target_object || '-'}</td>
+                    <td style={{ padding: '8px 12px', color: item.outcome === 'SUCCESS' ? '#10b981' : 'var(--error)' }}>{item.outcome}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
       <style>{`
         .picker-btn { background: rgba(255,255,255,0.06); border: 1px solid var(--border); color: white; padding: 10px 16px; border-radius: 10px; font-size: 0.85rem; cursor: pointer; transition: all 0.2s; font-weight: 500; }

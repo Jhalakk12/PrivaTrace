@@ -79,16 +79,26 @@ class CloudRegistry:
         with cls._lock:
             if cls._instance is None:
                 cls._instance = super(CloudRegistry, cls).__new__(cls)
-                cls._instance.queue = [] # List of analyzed files
+                cls._instance.queues = {} # email -> List of analyzed files
                 cls._instance.processed_keys = set() # Fast-path cache; correctness is guaranteed by Redis + S3 metadata
                 cls._instance.s3_key_map = {}  # file_id -> s3_key; never popped, survives queue.pop
         return cls._instance
     
-    def clear(self):
+    def clear(self, user_email: str = None):
         with self._lock:
-            self.queue = []
-            self.processed_keys = set()
-            self.s3_key_map = {}
+            if user_email:
+                if user_email in self.queues:
+                    self.queues[user_email] = []
+            else:
+                self.queues = {}
+                self.processed_keys = set()
+                self.s3_key_map = {}
+
+    def get_user_queue(self, user_email: str):
+        with self._lock:
+            if user_email not in self.queues:
+                self.queues[user_email] = []
+            return self.queues[user_email]
 
 registry = CloudRegistry()
 
@@ -186,9 +196,15 @@ def start_s3_sentinel():
                     except Exception as meta_err:
                         log.warning("s3_metadata_write_failed", extra={"event_action": "s3_metadata_write", "event_outcome": "failure", "s3_key": s3_key, "error_message": str(meta_err)})
 
+                    # Parse user email from S3 key (e.g., uploads/jhalak@email.com/file.pdf)
+                    parts = s3_key.split('/')
+                    user_email = "default"
+                    if len(parts) >= 3 and '@' in parts[1]:
+                        user_email = parts[1]
+
                     # 4. REGISTRY: Add to the 'Cloud Forge' Feed
                     registry.s3_key_map[file_id] = s3_key  # durable lookup for redact endpoint
-                    registry.queue.append({
+                    registry.get_user_queue(user_email).append({
                         "id": file_id,
                         "filename": filename,
                         "s3_key": s3_key,

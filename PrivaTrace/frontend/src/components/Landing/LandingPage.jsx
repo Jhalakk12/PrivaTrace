@@ -1,9 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
+import AuthModal from '../Auth/AuthModal';
 import {
   Shield, FileText, Eye, Lock, Cloud, MessageCircle,
   ArrowRight, CheckCircle, Zap, Globe, Server, ChevronRight,
-  FileSearch, UserX, FileCode, Fingerprint
+  FileSearch, UserX, FileCode, Fingerprint, LogIn
 } from 'lucide-react';
 
 /* ─── Design tokens (mirrors index.css vars) ─────────────────────────────── */
@@ -348,17 +350,32 @@ const Footer = () => (
 /* ─── Page ────────────────────────────────────────────────────────────────── */
 export default function LandingPage() {
   const navigate = useNavigate();
-  const handleEnter = () => navigate('/app');
+  const { user, logout } = useAuth();
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
+  const handleEnter = () => {
+    if (user) {
+      navigate('/app');
+    } else {
+      setIsAuthModalOpen(true);
+    }
+  };
 
   return (
     <div style={{ minHeight:'100vh', fontFamily:"'Outfit', sans-serif", color: C.text, overflowX:'hidden' }}>
+      <AuthModal 
+        isOpen={isAuthModalOpen} 
+        onClose={() => setIsAuthModalOpen(false)} 
+        onAuthSuccess={() => navigate('/app')}
+      />
+      
       {/* Navbar */}
       <nav style={{ position:'sticky', top:0, zIndex:100, display:'flex', alignItems:'center', justifyContent:'space-between', padding:'1.1rem 2rem', background:'rgba(15,23,42,0.85)', backdropFilter:'blur(20px)', borderBottom:`1px solid ${C.border}` }}>
         <div style={{ display:'flex', alignItems:'center', gap:'0.7rem' }}>
           <Shield size={22} color={C.primary} fill={C.primary} style={{ filter:`drop-shadow(0 0 8px ${C.primary})` }}/>
           <span style={{ fontWeight:800, fontSize:'1.2rem', letterSpacing:'-0.5px' }}>PrivaTrace</span>
         </div>
-        <div style={{ display:'flex', gap:'0.5rem' }}>
+        <div style={{ display:'flex', gap:'0.5rem', alignItems: 'center' }}>
           <a href="#features" style={{ color: C.muted, textDecoration:'none', padding:'0.45rem 1rem', borderRadius:10, fontSize:'0.88rem', transition:'color 0.2s' }}
             onMouseEnter={e=>e.currentTarget.style.color=C.text}
             onMouseLeave={e=>e.currentTarget.style.color=C.muted}
@@ -367,13 +384,35 @@ export default function LandingPage() {
             onMouseEnter={e=>e.currentTarget.style.color=C.text}
             onMouseLeave={e=>e.currentTarget.style.color=C.muted}
           >How It Works</a>
-          <button onClick={handleEnter} style={{
-            background:`linear-gradient(135deg, ${C.primary}, ${C.secondary})`, color:'#fff',
-            border:'none', padding:'0.5rem 1.2rem', borderRadius:10, fontWeight:600,
-            fontSize:'0.88rem', cursor:'pointer', display:'flex', alignItems:'center', gap:'0.4rem'
-          }}>
-            Launch <ArrowRight size={14}/>
-          </button>
+          
+          {user ? (
+            <div style={{ display: 'flex', gap: '0.8rem', alignItems: 'center' }}>
+              <span style={{ color: C.muted, fontSize: '0.85rem', borderRight: `1px solid ${C.border}`, paddingRight: '0.8rem' }}>
+                {user.email}
+              </span>
+              <button 
+                onClick={logout}
+                style={{ background: 'transparent', border: `1px solid ${C.border}`, color: C.text, padding: '0.5rem 1rem', borderRadius: 10, fontSize: '0.88rem', cursor: 'pointer' }}
+              >
+                Sign Out
+              </button>
+              <button onClick={handleEnter} style={{
+                background:`linear-gradient(135deg, ${C.primary}, ${C.secondary})`, color:'#fff',
+                border:'none', padding:'0.5rem 1.2rem', borderRadius:10, fontWeight:600,
+                fontSize:'0.88rem', cursor:'pointer', display:'flex', alignItems:'center', gap:'0.4rem'
+              }}>
+                Dashboard <ArrowRight size={14}/>
+              </button>
+            </div>
+          ) : (
+            <button onClick={() => setIsAuthModalOpen(true)} style={{
+              background:`linear-gradient(135deg, ${C.primary}, ${C.secondary})`, color:'#fff',
+              border:'none', padding:'0.5rem 1.4rem', borderRadius:10, fontWeight:600,
+              fontSize:'0.88rem', cursor:'pointer', display:'flex', alignItems:'center', gap:'0.4rem'
+            }}>
+              Sign In <LogIn size={14}/>
+            </button>
+          )}
         </div>
       </nav>
 

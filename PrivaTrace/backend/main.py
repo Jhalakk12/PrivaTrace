@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Request, UploadFile, File, Form, HTTPException, BackgroundTasks
+from fastapi import FastAPI, Request, UploadFile, File, Form, HTTPException, BackgroundTasks, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
@@ -21,12 +21,15 @@ from pdf2image import convert_from_path
 from services.redaction import RedactionService
 from services.extract import ExtractionService
 from services.storage import StorageService
+from services.audit import AuditService
 from worker import registry, start_s3_sentinel
+from services.auth import get_current_user
 import requests
 import json
 
 app = FastAPI(title="PrivaTrace Core v4.19", version="4.19")
 DEFAULT_OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:1.5b")
+audit_service = AuditService()
 
 # HTTP access log — one JSON line per request
 @app.middleware("http")
@@ -112,18 +115,22 @@ class FrontendLogEntry(BaseModel):
     extra: Optional[Dict[str, Any]] = None
 
 @app.get("/api/s3/queue")
-async def get_s3_queue():
-    return {"queue": registry.queue}
+async def get_s3_queue(user: dict = Depends(get_current_user)):
+    user_email = user.get("email", "default")
+    return {"queue": registry.get_user_queue(user_email)}
 
 @app.get("/api/s3/next")
-async def get_next_s3():
-    if registry.queue:
-        return registry.queue.pop(0)
+async def get_next_s3(user: dict = Depends(get_current_user)):
+    user_email = user.get("email", "default")
+    user_queue = registry.get_user_queue(user_email)
+    if user_queue:
+        return user_queue.pop(0)
     return {}
 
 @app.post("/api/s3/reset")
-async def reset_s3():
-    registry.clear()
+async def reset_s3(user: dict = Depends(get_current_user)):
+    user_email = user.get("email", "default")
+    registry.clear(user_email)
     return {"status": "Registry Cleared"}
 
 @app.post("/api/s3/webhook")
@@ -143,8 +150,13 @@ async def s3_webhook(webhook: S3Webhook):
         analysis_results = RedactionService.analyze_text(text)
         pii_map = RedactionService.get_pii_map(text, analysis_results)
         
+        parts = webhook.key.split('/')
+        user_email = "default"
+        if len(parts) >= 3 and '@' in parts[1]:
+            user_email = parts[1]
+
         registry.s3_key_map[file_id] = webhook.key  # durable lookup for redact endpoint
-        registry.queue.append({
+        registry.get_user_queue(user_email).append({
             "id": file_id,
             "filename": filename,
             "s3_key": webhook.key,
@@ -156,8 +168,14 @@ async def s3_webhook(webhook: S3Webhook):
         log.info("webhook_processing_complete", extra={"event_action": "webhook_processing_complete", "event_outcome": "success", "file_name": filename, "s3_key": webhook.key})
     return {"status": "Success"}
 
+@app.get("/api/audit")
+async def get_audit_logs(user: dict = Depends(get_current_user)):
+    user_email = user.get("email")
+    logs = audit_service.get_user_history(user_email)
+    return {"logs": logs}
+
 @app.post("/api/analyze")
-async def analyze_file(file: UploadFile = File(...), language: str = Form("auto")):
+async def analyze_file(file: UploadFile = File(...), language: str = Form("auto"), user: dict = Depends(get_current_user)):
     file_id = str(uuid.uuid4())
     temp_path = os.path.join(TEMP_DIR, f"{file_id}_{file.filename}")
 
@@ -185,11 +203,17 @@ async def analyze_file(file: UploadFile = File(...), language: str = Form("auto"
         coords = extraction["coords"] if isinstance(extraction, dict) else []
         analysis_results = RedactionService.analyze_text(text, language)
         pii_map = RedactionService.get_pii_map(text, analysis_results)
+        
+        audit_service.log_event(
+            user_email=user.get("email"),
+            action="File Analysis (Local Vault)",
+            target_object=file.filename
+        )
         return {"file_id": file_id, "filename": file.filename, "text": text, "pii_map": pii_map, "coords": coords}
     except Exception as e: raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/redact")
-async def redact_file(req: RedactRequest):
+async def redact_file(req: RedactRequest, user: dict = Depends(get_current_user)):
     is_doc = req.filename.lower().endswith(('.pdf', '.png', '.jpg', '.jpeg'))
     redacted_filename = f"redacted_{req.filename}"
     if not is_doc and not redacted_filename.endswith('.txt'): redacted_filename += ".txt"
@@ -241,19 +265,19 @@ async def redact_file(req: RedactRequest):
         with open(redacted_path, "w", encoding="utf-8") as f: f.write(redacted_text)
 
     # CLOUD AUTO-SYNC: The "Sovereign Hand-off"
-    # Resolve the original S3 key:
-    #   1. Frontend passes it explicitly in req.s3_key (most reliable — survives queue.pop)
-    #   2. Fall back to s3_key_map which is never popped
-    #   3. Last resort: scan the (possibly already popped) queue
     original_s3_key = (
         req.s3_key
         or registry.s3_key_map.get(str(req.file_id))
-        or next((item['s3_key'] for item in registry.queue if item['id'] == req.file_id), None)
     )
+    # Also check the user's queue as a fallback
+    user_email = user.get("email", "default")
+    if not original_s3_key:
+        original_s3_key = next((item['s3_key'] for item in registry.get_user_queue(user_email) if item['id'] == req.file_id), None)
+        
     is_cloud_file = original_s3_key is not None
     if req.save_to_s3 or is_cloud_file:
         storage = StorageService()
-        key_name = f"redacted/redacted_{req.filename}"
+        key_name = f"redacted/{user_email}/redacted_{req.filename}"
         detected_langs = RedactionService.detect_language(req.text)
 
         s3_metadata = {
@@ -283,14 +307,26 @@ async def redact_file(req: RedactRequest):
 
         presigned = storage.generate_presigned_url(key_name)
         download_url = presigned if presigned else f"/api/download/{redacted_filename}"
+        
+        audit_service.log_event(
+            user_email=user_email,
+            action="Redact File (Sovereign Cloud)",
+            target_object=req.filename
+        )
         return {"status": "Success", "download_url": download_url, "redacted_text": redacted_text, "is_document": is_doc, "cloud_synced": True}
 
+    audit_service.log_event(
+        user_email=user_email,
+        action="Redact File (Local Vault)",
+        target_object=req.filename
+    )
     return {"status": "Success", "download_url": f"/api/download/{redacted_filename}", "redacted_text": redacted_text, "is_document": is_doc, "cloud_synced": True}
 
 @app.post("/api/purge")
-async def purge_vault():
+async def purge_vault(user: dict = Depends(get_current_user)):
     clear_temp_vault()
-    registry.queue = []
+    user_email = user.get("email", "default")
+    registry.clear(user_email)
     return {"status": "Success"}
 
 @app.get("/api/download/{filename}")
@@ -313,7 +349,7 @@ async def frontend_log(entry: FrontendLogEntry):
     return {"status": "ok"}
 
 @app.post("/api/chat")
-async def secure_chat(req: ChatRequest):
+async def secure_chat(req: ChatRequest, user: dict = Depends(get_current_user)):
     """
     SECURE CHAT PIPELINE: Redact -> Ollama -> Re-Identify
     """
@@ -338,6 +374,12 @@ async def secure_chat(req: ChatRequest):
         
         # Step 3: Re-Identify the AI response locally (restores PII)
         final_response = RedactionService.reidentify_text(ollama_raw_response, pii_map)
+        
+        audit_service.log_event(
+            user_email=user.get("email"),
+            action="Secure Chat Message",
+            target_object="Ollama LLM"
+        )
         
         return {
             "original_prompt": req.prompt,

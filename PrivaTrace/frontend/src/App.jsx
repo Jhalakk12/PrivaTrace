@@ -5,9 +5,13 @@ import Vault from './components/Vault/Dashboard';
 import Chat from './components/Chat/SecureChat';
 import Settings from './components/Settings/ConfigPanel';
 import LandingPage from './components/Landing/LandingPage';
+import { AuthProvider, useAuth } from './context/AuthContext';
 
 const MainApp = () => {
   const [activeTab, setActiveTab] = useState('vault');
+  const { user } = useAuth();
+
+  if (!user) return <Navigate to="/" replace />;
 
   const renderContent = () => {
     switch (activeTab) {
@@ -37,11 +41,13 @@ const MainApp = () => {
 };
 
 const App = () => (
-  <Routes>
-    <Route path="/" element={<LandingPage />} />
-    <Route path="/app" element={<MainApp />} />
-    <Route path="*" element={<Navigate to="/" replace />} />
-  </Routes>
+  <AuthProvider>
+    <Routes>
+      <Route path="/" element={<LandingPage />} />
+      <Route path="/app" element={<MainApp />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  </AuthProvider>
 );
 
 export default App;

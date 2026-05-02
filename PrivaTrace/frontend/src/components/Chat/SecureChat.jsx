@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import axios from 'axios';
-import { Send, Eye, EyeOff, Activity, Info, Bot, User, Loader2 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { Send, Eye, EyeOff, Activity, Info, Bot, User, Loader2, LogIn } from 'lucide-react';
 import log from '../../logger';
 
 // SMART-ROUTING: Auto-detect if we are in local development or production cloud (Caddy)
 const API_BASE_URL = window.location.origin.includes('localhost:3000') ? "http://localhost:8001/api" : "/api";
 
 const SecureChat = () => {
+  const { user } = useAuth();
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState(() => {
     const saved = localStorage.getItem('privatrace_chat');
@@ -48,8 +50,11 @@ const SecureChat = () => {
     
     // Call the real backend Chat API
     try {
+      const token = await user.getIdToken();
       const response = await axios.post(`${API_BASE_URL}/chat`, {
         prompt: prompt
+      }, {
+        headers: { Authorization: `Bearer ${token}` }
       });
       
       // Update the Trace view

@@ -11,12 +11,19 @@ load_dotenv()
 class StorageService:
     def __init__(self, bucket_name: str = None):
         self.bucket_name = bucket_name or os.getenv("AWS_S3_BUCKET")
-        self.s3 = boto3.client(
-            "s3",
-            aws_access_key_id=os.getenv("AWS_ACCESS_KEY"),
-            aws_secret_access_key=os.getenv("AWS_SECRET_KEY"),
-            region_name=os.getenv("AWS_REGION")
-        )
+        
+        # Configure additional args for boto3
+        client_kwargs = {
+            "aws_access_key_id": os.getenv("AWS_ACCESS_KEY", "test"),
+            "aws_secret_access_key": os.getenv("AWS_SECRET_KEY", "test"),
+            "region_name": os.getenv("AWS_REGION", "us-east-1"),
+        }
+        
+        endpoint_url = os.getenv("AWS_ENDPOINT_URL")
+        if endpoint_url:
+            client_kwargs["endpoint_url"] = endpoint_url
+            
+        self.s3 = boto3.client("s3", **client_kwargs)
 
     def upload_to_s3(self, local_file_path: str, s3_file_name: str, metadata: dict = None) -> bool:
         """
@@ -60,11 +67,16 @@ class StorageService:
         Default expiry is 1 hour.
         """
         try:
-            return self.s3.generate_presigned_url(
+            url = self.s3.generate_presigned_url(
                 "get_object",
                 Params={"Bucket": self.bucket_name, "Key": s3_key},
                 ExpiresIn=expiry,
             )
+            # IMPORTANT: For LocalStack, boto3 will generate a URL starting with http://localstack:4566
+            # We need to replace "localstack" with "localhost" so the user's browser outside the docker network can resolve it.
+            if "localstack:4566" in url:
+                url = url.replace("localstack:4566", "localhost:4566")
+            return url
         except Exception as e:
             log.error("s3_presign_failed", extra={"event_action": "s3_presign", "event_outcome": "failure", "s3_key": s3_key, "error_message": str(e)})
             return ""

@@ -200,6 +200,4 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) for:
 
 ## License
 
-## License
-
 This project is licensed under the MIT License.

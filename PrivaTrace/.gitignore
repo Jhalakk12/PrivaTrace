@@ -2,7 +2,7 @@
 .DS_Store
 Thumbs.db
 
-# API keys and secrets (CRITICAL: Do NOT commit these!)
+# Environment, API keys and secrets (CRITICAL: Do NOT commit these!)
 .env
 .env.local
 .env.*.local
@@ -11,6 +11,8 @@ Thumbs.db
 privatrace_key.pem
 privatrace_sovereign.pem
 backend/firebase-service-account.json
+*env copy
+PrivaTraceSovereignKey-*.pem
 
 # Packages and Dependencies
 node_modules/
@@ -19,6 +21,8 @@ backend/venv/
 backend/env/
 .venv/
 env/
+frontend/node_modules/
+venv/
 
 # Build and Production
 frontend/dist/
@@ -28,12 +32,15 @@ frontend/test-results/
 *.zip
 *.tar.gz
 *.tgz
+dist/
+build/
 
 # Python
 __pycache__/
 **/__pycache__/
 *.py[cod]
 *$py.class
+backend/__pycache__/
 
 # Logs
 scripts/debug_outputs/
@@ -62,3 +69,12 @@ backend/audit.db
 backend/audit.db-journal
 backend/audit.db-wal
 backend/audit.db-shm
+temp*
+lambda_function.zip
+privatrace-bundle.tar.gz
+privatrace_cloud.zip
+
+scripts/debug_outputs  
+
+# Deployment tooling
+frontend/.vercel/

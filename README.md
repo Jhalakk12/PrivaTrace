@@ -8,6 +8,11 @@ PrivaTrace detects and redacts Personally Identifiable Information (PII) from do
 
 ## Features
 
+### 🛡️ Enterprise Security & Accountability (New!)
+- **Zero-Trust Identity**: Firebase Authentication guards all core engine capabilities and API routes.
+- **Privacy Audit Trail**: A tamper-evident local SQLite ledger records every action (who, what, when) without ever logging the sensitive PII itself.
+- **Sovereign Data Isolation**: Multi-tenant S3 architecture. Files uploaded to the local Cloud Forge are segregated into `uploads/{user_email}/` and processed outputs are stored in `redacted/{user_email}/`, ensuring users cannot access each other's data.
+
 ### Intelligent PII Detection
 - 20+ entity types: `PERSON`, `EMAIL`, `PHONE`, `AADHAR`, `PAN`, `UPI_ID`, `IFSC_CODE`, `BANK_ACCOUNT`, `GSTIN`, `PASSPORT_NUMBER`, `VOTER_ID`, `DRIVING_LICENSE`, `ADDRESS`, `ORG`, and more
 - Microsoft Presidio NER engine with custom India-specific regex recognisers
@@ -40,8 +45,8 @@ PrivaTrace detects and redacts Personally Identifiable Information (PII) from do
 
 | Layer | Technology |
 |---|---|
-| Frontend | React 18, Vite, Tailwind CSS, Axios |
-| Backend | FastAPI, Python 3.10, aiofiles |
+| **Frontend** | React 18, Vite, Tailwind CSS, Firebase Web SDK |
+| **Backend** | FastAPI, Python 3.10, SQLite (Audit Log) |
 | PII Engine | Microsoft Presidio, spaCy `en_core_web_sm`, custom regex |
 | OCR | Tesseract (EN + HI), pdf2image / Poppler |
 | LLM | Ollama (`qwen2.5:1.5b` default, configurable) |
@@ -60,6 +65,8 @@ PrivaTrace/
 │   ├── main.py               # FastAPI routes
 │   ├── worker.py             # S3 Sentinel background worker
 │   ├── services/
+│   │   ├── auth.py           # Firebase Token validation
+│   │   ├── audit.py          # SQLite Privacy Audit Trail
 │   │   ├── redaction.py      # Presidio + custom recognisers
 │   │   ├── extract.py        # File/OCR extraction
 │   │   ├── ollama_trace.py   # Secure Chat LLM pipeline

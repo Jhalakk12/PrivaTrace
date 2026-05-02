@@ -11,10 +11,12 @@ Browser (React)
      ▼
 FastAPI Backend  ──────────────────────────────────────┐
      │                                                  │
-     ├── RedactionService  (Presidio + custom regex)    │
-     ├── ExtractionService (MarkItDown / OCR / Native)  │
-     ├── StorageService    (boto3 / S3)                 │
-     └── OllamaTrace       (Secure Chat pipeline)       │
+     ├── AuthService       (Firebase Token Validation)      │
+     ├── AuditService      (SQLite Privacy Ledger)          │
+     ├── RedactionService  (Presidio + custom regex)        │
+     ├── ExtractionService (MarkItDown / OCR / Native)      │
+     ├── StorageService    (boto3 / S3)                     │
+     └── OllamaTrace       (Secure Chat pipeline)           │
                                                         │
      Background thread ────────────────────────────────┘
      S3 Sentinel Worker
@@ -65,6 +67,10 @@ FastAPI Backend  ─────────────────────
 | `/api/chat` | POST | Secure Chat pipeline |
 | `/api/log` | POST | Receive structured log events from the browser |
 | `/api/purge` | POST | Clear `temp_vault` and in-memory queue |
+| `/api/audit` | GET | Fetch the authenticated user's privacy audit logs |
+
+**Security Middleware:** All core endpoints enforce `get_current_user` dependency, requiring a valid Firebase JWT.
+**Audit Logging:** Critical actions (Analyze, Redact, Chat) emit immutable records to `backend/audit.db` via `AuditService`.
 
 **HTTP access log middleware** emits one ECS-structured JSON line per request (uvicorn's own `--no-access-log` is disabled in the Dockerfile to prevent duplicates).
 
@@ -235,6 +241,7 @@ docker-compose up -d --build
 | `privatrace-frontend` | Node 18 + Vite | 3000→3000 |
 | `privatrace-redis` | redis:alpine | 6379 |
 | `privatrace-ollama` | ollama/ollama:latest | 11434 |
+| `privatrace-localstack` | localstack/localstack | 4566 |
 
 Volumes:
 - `./backend → /app` (live reload without rebuild)

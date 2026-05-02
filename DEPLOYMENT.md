@@ -26,6 +26,7 @@ This detects the available container engine, sets the correct build flags, and r
 | React frontend | `privatrace-frontend` | `3000` |
 | Redis | `privatrace-redis` | `6379` |
 | Ollama LLM | `privatrace-ollama` | `11434` |
+| LocalStack | `privatrace-localstack` | `4566` |
 
 Open **http://localhost:3000** once all containers are healthy.
 

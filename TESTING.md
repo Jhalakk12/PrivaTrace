@@ -6,6 +6,9 @@ It also now includes a live UI E2E suite for demo validation.
 
 The tests call the running backend API at `http://localhost:8001/api` and verify that analysis and redaction still work across supported file types and languages.
 
+> [!WARNING]
+> **Enterprise Auth Update:** Since the addition of Firebase Zero-Trust Authentication, all API and E2E tests must be run with a valid Firebase ID token or by authenticating via the Auth Modal. If automated tests fail with `401 Unauthorized`, ensure your test environment provides a mock token or bypasses the auth dependency in `backend/main.py`.
+
 ## What These Tests Cover
 
 The smoke suite in `tests/run_live_api_tests.py` currently checks:
